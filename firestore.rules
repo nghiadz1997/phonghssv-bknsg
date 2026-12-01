@@ -10,10 +10,15 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isSignedIn() && (
-        userEmailLower() == "admin@nsg.edu.vn" ||
-        userEmailLower() == "admin.hssv@namsaigon.edu.vn"
-      );
+      return isSignedIn() && userEmailLower() == "admin@nsg.edu.vn";
+    }
+
+    function isLeaderAccountEmail() {
+      return isSignedIn() && userEmailLower() == "admin.hssv@namsaigon.edu.vn";
+    }
+
+    function isSharedAccountEmail() {
+      return isSignedIn() && userEmailLower() == "phonghssv@namsaigon.edu.vn";
     }
 
     function isAdmin() {
@@ -28,40 +33,37 @@ service cloud.firestore {
     }
 
     // Collection users: document ID = uid
-    // Chỉ Trưởng Phòng / Phó Trưởng Phòng (admin) mới được thêm, chỉnh sửa thông tin / chức vụ và xóa tài khoản
+    // Chỉ Super Admin (admin@nsg.edu.vn) mới được tạo tài khoản mới, chỉnh sửa chức vụ và xóa tài khoản.
+    // Tài khoản mặc định (admin.hssv@namsaigon.edu.vn, phonghssv@namsaigon.edu.vn) được tự khởi tạo hồ sơ lần đầu cho chính mình.
     match /users/{userId} {
-      allow read: if isSignedIn() && (request.auth.uid == userId || isAdmin());
-      allow create: if isAdmin() || (
+      allow read: if isSignedIn();
+      allow create: if isSuperAdmin() || (
         isSignedIn() &&
         request.auth.uid == userId &&
-        isSuperAdmin() &&
-        request.resource.data.role == "admin"
-      );
-      allow update: if isAdmin();
-      allow delete: if isAdmin();
-    }
-
-    // Collection daily_reports: document ID = ${uid}_${date}
-    // Nhân Viên / Chuyên Viên chỉ được đọc/thêm/chỉnh sửa báo cáo của chính mình;
-    // Trưởng Phòng / Phó Trưởng Phòng xem tất cả, thêm, sửa và xóa được khi cần thiết.
-    match /daily_reports/{reportId} {
-      allow get: if isSignedIn() && (
-        isAdmin() ||
-        reportId.matches("^" + request.auth.uid + "_.*") ||
-        (resource != null && resource.data.userId == request.auth.uid)
-      );
-      allow list: if isSignedIn() && (
-        isAdmin() ||
-        resource.data.userId == request.auth.uid
-      );
-      allow create, update: if isSignedIn() && (
-        isAdmin() ||
         (
-          request.resource.data.userId == request.auth.uid &&
-          reportId == request.auth.uid + "_" + request.resource.data.date
+          (isLeaderAccountEmail() && request.resource.data.role == "admin") ||
+          (isSharedAccountEmail() && request.resource.data.role == "shared")
         )
       );
-      allow delete: if isAdmin();
+      allow update: if isSuperAdmin();
+      allow delete: if isSuperAdmin();
+    }
+
+    // Collection staff_members: danh sách tên nhân sự dùng cho tài khoản dùng chung
+    match /staff_members/{memberId} {
+      allow read: if isSignedIn();
+      allow create, update, delete: if isSignedIn();
+    }
+
+    // Collection daily_reports: document ID = ${staffKey}_${date} (hoặc ${uid}_${date} cũ)
+    // Tài khoản dùng chung, Trưởng phòng & toàn bộ nhân sự đã đăng nhập có thể xem Dashboard mọi người
+    // và thêm/cập nhật công việc theo tên nhân sự đã chọn. Chỉ Super Admin (admin@nsg.edu.vn) mới có quyền xóa.
+    match /daily_reports/{reportId} {
+      allow get, list: if isSignedIn();
+      allow create, update: if isSignedIn() &&
+        request.resource.data.date is string &&
+        request.resource.data.fullName is string;
+      allow delete: if isSuperAdmin();
     }
   }
 }

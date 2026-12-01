@@ -31,15 +31,19 @@ import {
   formatDateVN,
   getDayOfWeekCode,
   buildAttendancePrefix,
+  getStaffKey,
   getRoleForPosition,
   resolveUserPosition,
   isLeaderProfile,
   escapeHtml,
   showToast
 } from "./constants.js";
+import { getStaffListCache } from "./staff-store.js";
 import { exportDailyReportsToExcel } from "./excel-export.js";
 
 let initialized = false;
+let isLeaderMode = true;
+let isSuperAdminMode = false;
 let filterMode = "single"; // "single" | "range"
 let activeDetailTab = "alerts"; // "alerts" | "all"
 let loadedReports = []; // Toàn bộ báo cáo trong cửa sổ truy vấn (bao gồm tối thiểu 7 ngày cho Line Chart)
@@ -105,7 +109,7 @@ function applyFiltersAndRender() {
   const matchesStaffAndCampus = (r) => {
     if (campusFilter !== "ALL" && r.campus !== campusFilter) return false;
     if (staffFilter !== "ALL") {
-      const target = STAFF_LIST.find((s) => s.fullName === staffFilter);
+      const target = getStaffListCache().find((s) => s.fullName === staffFilter);
       const matchName = r.fullName && r.fullName.trim() === staffFilter.trim();
       const matchSheet = target && r.sheetName === target.sheetName;
       if (!matchName && !matchSheet) return false;
@@ -130,15 +134,16 @@ function applyFiltersAndRender() {
  * Hàng 1: 4 Thẻ KPI Tổng quan
  */
 function renderKpiCards(kpiDate, campusFilter, staffFilter) {
-  // 1. Tiến độ báo cáo ngày (tính trên kpiDate cho 11 nhân sự)
+  // 1. Tiến độ báo cáo ngày (tính trên kpiDate cho danh sách nhân sự hiện tại)
+  const activeStaffList = getStaffListCache();
   const dayReports = loadedReports.filter((r) => r.date === kpiDate);
   const submittedNames = new Set();
   const missingStaff = [];
 
-  STAFF_LIST.forEach((staff) => {
+  activeStaffList.forEach((staff) => {
     const found = dayReports.some(
       (r) =>
-        r.sheetName === staff.sheetName ||
+        (r.sheetName && r.sheetName === staff.sheetName) ||
         (r.fullName && r.fullName.trim() === staff.fullName.trim())
     );
     if (found) {
@@ -148,7 +153,7 @@ function renderKpiCards(kpiDate, campusFilter, staffFilter) {
     }
   });
 
-  document.getElementById("kpi-progress-value").textContent = `${submittedNames.size} / ${STAFF_LIST.length}`;
+  document.getElementById("kpi-progress-value").textContent = `${submittedNames.size} / ${activeStaffList.length}`;
   document.getElementById("kpi-progress-date").textContent = `Ngày ${formatDateVN(kpiDate)}`;
   const missingContainer = document.getElementById("kpi-missing-badges");
   if (missingStaff.length === 0) {
@@ -402,7 +407,7 @@ function renderDetailTables() {
                   ${hasAttention ? `<span class="px-2 py-0.5 rounded-full bg-rose-600 text-white text-[11px] font-semibold">Cần lưu ý</span>` : ""}
                   ${hasProposal ? `<span class="px-2 py-0.5 rounded-full bg-amber-500 text-white text-[11px] font-semibold">Có đề xuất</span>` : ""}
                   <button type="button" data-action="edit-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-white hover:bg-blue-50 text-nsg-blue border border-blue-200 text-[11px] font-semibold transition">Sửa</button>
-                  <button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-semibold transition">Xóa</button>
+                  ${isSuperAdminMode ? `<button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-white hover:bg-rose-50 text-rose-600 border border-rose-200 text-[11px] font-semibold transition">Xóa</button>` : ""}
                 </div>
               </div>
               <div class="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm">
@@ -502,7 +507,7 @@ function renderDetailTables() {
           <td class="px-3 py-3 whitespace-nowrap text-center">
             <div class="inline-flex items-center gap-1.5">
               <button type="button" data-action="edit-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-blue-50 hover:bg-blue-100 text-nsg-blue text-xs font-semibold transition">Sửa</button>
-              <button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">Xóa</button>
+              ${isSuperAdminMode ? `<button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 text-xs font-semibold transition">Xóa</button>` : ""}
             </div>
           </td>
         </tr>`;
@@ -531,7 +536,7 @@ function renderDetailTables() {
             ${r.note ? `<div class="text-xs text-slate-600 whitespace-pre-line"><strong>Ghi chú:</strong> ${escapeHtml(r.note)}</div>` : ""}
             <div class="flex justify-end gap-2 pt-1.5 border-t border-slate-100">
               <button type="button" data-action="edit-report" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-blue-50 text-nsg-blue text-xs font-semibold">Sửa</button>
-              <button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">Xóa</button>
+              ${isSuperAdminMode ? `<button type="button" data-action="delete-report" data-id="${escapeHtml(r.id)}" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-700 text-xs font-semibold">Xóa</button>` : ""}
             </div>
           </div>`;
       })
@@ -930,7 +935,7 @@ async function openAdminReportModal(existingReport = null) {
   const seenNames = new Set();
 
   cachedUsers
-    .filter((u) => !isLeaderProfile(u) || Boolean(u.sheetName))
+    .filter((u) => u.role !== "shared" && !u.isSharedAccount && (!isLeaderProfile(u) || Boolean(u.sheetName)))
     .forEach((u) => {
       const uid = u.uid || u.id;
       const name = u.fullName || u.email || uid;
@@ -942,13 +947,14 @@ async function openAdminReportModal(existingReport = null) {
       });
     });
 
-  STAFF_LIST.forEach((s, idx) => {
+  getStaffListCache().forEach((s) => {
     if (!seenNames.has(s.fullName.trim())) {
-      const fallbackId = `staff_${idx}`;
+      const fallbackId = s.staffKey || getStaffKey(s.fullName);
+      seenNames.add(s.fullName.trim());
       optionsMap.set(fallbackId, {
         userId: fallbackId,
         fullName: s.fullName,
-        sheetName: s.sheetName
+        sheetName: s.sheetName || s.fullName
       });
     }
   });
@@ -1043,9 +1049,11 @@ async function handleSaveAdminReport(e) {
   const studentsPresent = spRaw === "" ? 0 : Math.max(0, Number(spRaw));
   const studentsTotal = stRaw === "" ? 0 : Math.max(0, Number(stRaw));
 
-  const newDocId = `${userId}_${dateStr}`;
+  const staffKey = getStaffKey(fullName);
+  const newDocId = origDocId || `${staffKey}_${dateStr}`;
   const payload = {
     userId,
+    staffKey,
     fullName,
     sheetName,
     date: dateStr,
@@ -1098,6 +1106,10 @@ async function handleSaveAdminReport(e) {
 }
 
 async function handleDeleteReport(docId) {
+  if (!isSuperAdminMode) {
+    showToast("Chỉ tài khoản Super Admin mới có quyền xóa báo cáo.", "warning");
+    return;
+  }
   const report = loadedReports.find((r) => r.id === docId);
   const label = report ? `${report.fullName} (${formatDateVN(report.date)})` : docId;
   const ok = window.confirm(`Bạn có chắc chắn muốn xóa báo cáo của ${label}? Thao tác này không thể hoàn tác.`);
@@ -1180,9 +1192,10 @@ function bindAdminViewEvents() {
 
   const staffEl = document.getElementById("admin-filter-staff");
   if (staffEl) {
+    const list = getStaffListCache();
     staffEl.innerHTML =
-      `<option value="ALL">Tất cả 11 nhân sự</option>` +
-      STAFF_LIST.map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`).join("");
+      `<option value="ALL">Tất cả ${list.length} nhân sự</option>` +
+      list.map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`).join("");
   }
 
   document.getElementById("btn-mode-single")?.addEventListener("click", () => {
@@ -1228,15 +1241,24 @@ function bindAdminViewEvents() {
   document.getElementById("btn-tab-alerts")?.addEventListener("click", () => setDetailTab("alerts"));
   document.getElementById("btn-tab-all")?.addEventListener("click", () => setDetailTab("all"));
 
-  // Xuất Excel 11 sheets (Admin)
-  document.getElementById("btn-admin-export-excel")?.addEventListener("click", () => {
+  // Xuất Excel (tất cả mọi người hoặc từng nhân sự)
+  const openDashboardExportModal = (presetRange = null) => {
     const today = getTodayLocalISO();
     const { fromDate, toDate } = getActiveDateWindow();
+    const currentFilterName = document.getElementById("admin-filter-staff")?.value || "ALL";
+    const staffList = getStaffListCache();
+    const matchedFilter =
+      currentFilterName !== "ALL" ? staffList.find((s) => s.fullName === currentFilterName) : null;
+
+    const defaultFrom = presetRange?.from || (filterMode === "single" ? getFirstDayOfMonthISO(fromDate) : fromDate);
+    const defaultTo = presetRange?.to || toDate || today;
+
     window.openExportExcelModal({
       mode: "admin",
-      defaultFrom: filterMode === "single" ? getFirstDayOfMonthISO(fromDate) : fromDate,
-      defaultTo: toDate || today,
-      onConfirm: async (expFrom, expTo) => {
+      defaultFrom,
+      defaultTo,
+      defaultStaffKey: matchedFilter?.staffKey || "ALL",
+      onConfirm: async (expFrom, expTo, staffScope = "ALL") => {
         const q = query(
           collection(db, "daily_reports"),
           where("date", ">=", expFrom),
@@ -1244,19 +1266,54 @@ function bindAdminViewEvents() {
         );
         const snap = await getDocs(q);
         const reports = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+        const latestStaffList = getStaffListCache();
+        const targetStaff =
+          staffScope && staffScope !== "ALL"
+            ? latestStaffList.find((s) => s.staffKey === staffScope) || null
+            : null;
+
         await exportDailyReportsToExcel({
           mode: "admin",
+          targetStaff,
+          staffList: latestStaffList,
           fromDate: expFrom,
           toDate: expTo,
           reports
         });
       }
     });
+  };
+
+  document.getElementById("btn-admin-export-excel")?.addEventListener("click", () => {
+    openDashboardExportModal();
   });
 
-  // Modal Quản lý Tài khoản & Chức vụ (Chỉ Admin)
+  document.getElementById("btn-admin-export-month")?.addEventListener("click", () => {
+    const today = getTodayLocalISO();
+    const [y, m] = today.split("-").map(Number);
+    const lastDay = new Date(y, m, 0).getDate();
+    openDashboardExportModal({
+      from: `${String(y)}-${String(m).padStart(2, "0")}-01`,
+      to: `${String(y)}-${String(m).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`
+    });
+  });
+
+  document.getElementById("btn-admin-export-quarter")?.addEventListener("click", () => {
+    const today = getTodayLocalISO();
+    const [y, m] = today.split("-").map(Number);
+    const qStartMonth = Math.floor((m - 1) / 3) * 3 + 1;
+    const qEndMonth = qStartMonth + 2;
+    const lastDay = new Date(y, qEndMonth, 0).getDate();
+    openDashboardExportModal({
+      from: `${String(y)}-${String(qStartMonth).padStart(2, "0")}-01`,
+      to: `${String(y)}-${String(qEndMonth).padStart(2, "0")}-${String(lastDay).padStart(2, "0")}`
+    });
+  });
+
+  // Modal Quản lý Tài khoản & Chức vụ (Chỉ Super Admin)
   const provisionModal = document.getElementById("provision-modal");
   document.getElementById("btn-open-provision-modal")?.addEventListener("click", async () => {
+    if (!isSuperAdminMode) return;
     provisionModal.classList.remove("hidden");
     document.getElementById("provision-progress-text").textContent =
       `Mật khẩu mặc định khi tạo mới: ${DEFAULT_ACCOUNT_PASSWORD}`;
@@ -1345,17 +1402,58 @@ function bindAdminViewEvents() {
 }
 
 /**
- * Khởi tạo Admin View sau khi đăng nhập
+ * Cập nhật lại danh sách nhân sự trong bộ lọc & KPI khi có người mới được thêm
  */
-export async function initAdminView() {
+export function refreshAdminStaffDirectory() {
+  const staffEl = document.getElementById("admin-filter-staff");
+  if (staffEl) {
+    const prev = staffEl.value || "ALL";
+    const list = getStaffListCache();
+    staffEl.innerHTML =
+      `<option value="ALL">Tất cả ${list.length} nhân sự</option>` +
+      list.map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`).join("");
+    if (prev === "ALL" || list.some((s) => s.fullName === prev)) {
+      staffEl.value = prev;
+    }
+  }
+  if (initialized) {
+    applyFiltersAndRender();
+  }
+}
+
+/**
+ * Khởi tạo Admin View (Dashboard xem mọi người) sau khi đăng nhập
+ */
+export async function initAdminView(options = {}) {
+  isLeaderMode = options.isLeader !== false;
+  isSuperAdminMode = Boolean(options.isSuperAdmin);
+
+  const provisionBtn = document.getElementById("btn-open-provision-modal");
+  const provisionModal = document.getElementById("provision-modal");
+  if (provisionBtn) {
+    if (isSuperAdminMode) {
+      provisionBtn.classList.remove("hidden");
+      provisionBtn.classList.add("inline-flex");
+      provisionBtn.style.display = "";
+    } else {
+      provisionBtn.classList.add("hidden");
+      provisionBtn.classList.remove("inline-flex");
+      provisionBtn.style.display = "none";
+      provisionModal?.classList.add("hidden");
+    }
+  }
+
   bindAdminViewEvents();
+  refreshAdminStaffDirectory();
   const today = getTodayLocalISO();
   document.getElementById("admin-single-date").value = today;
   document.getElementById("admin-from-date").value = getFirstDayOfMonthISO(today);
   document.getElementById("admin-to-date").value = today;
   setFilterMode("single");
   setDetailTab("alerts");
-  await loadAllUsersFromFirestore();
+  if (isSuperAdminMode) {
+    await loadAllUsersFromFirestore();
+  }
   refreshStaffFilterDropdown();
   await loadAdminDashboardData();
 }

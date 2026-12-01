@@ -1,6 +1,23 @@
 // Hằng số & Tiện ích dùng chung cho toàn bộ hệ thống
 
 export const DEFAULT_ACCOUNT_PASSWORD = "Nsg@2026";
+export const SHARED_ACCOUNT_EMAIL = "phonghssv@namsaigon.edu.vn";
+
+/**
+ * Tạo key ổn định không dấu từ họ tên nhân sự (dùng làm prefix docId trong daily_reports)
+ */
+export function getStaffKey(fullName) {
+  const normalized = String(fullName || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/đ/g, "d")
+    .replace(/Đ/g, "D")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "");
+  return normalized || "nhan_su";
+}
 
 // Danh sách 4 chức vụ chính thức trong Phòng HSSV
 export const POSITION_OPTIONS = [

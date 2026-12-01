@@ -19,14 +19,19 @@ import {
   getDayOfWeekLabel,
   formatDateVN,
   buildAttendancePrefix,
+  getStaffKey,
   escapeHtml,
   showToast
 } from "./constants.js";
+import { getStaffListCache } from "./staff-store.js";
 import { exportDailyReportsToExcel } from "./excel-export.js";
 
 let currentUser = null;
 let currentProfile = null;
-let allUserReports = []; // Cache toàn bộ báo cáo của user hiện tại để lọc & sao chép nhanh không cần composite index
+let activeStaff = null; // { staffKey, fullName, sheetName, position }
+let isSharedMode = false;
+let onStaffChangedCallback = null;
+let allUserReports = []; // Cache toàn bộ báo cáo của nhân sự đang chọn
 let lastAutoResultPrefix = "";
 let initialized = false;
 
@@ -103,13 +108,20 @@ function populateForm(data, dateStr) {
 }
 
 /**
- * Tải báo cáo của 1 ngày cụ thể từ Firestore (daily_reports/${uid}_${date})
+ * Tải báo cáo của 1 ngày cụ thể từ Firestore (daily_reports/${staffKey}_${date})
  */
 async function loadReportForDate(dateStr) {
-  if (!currentUser || !dateStr) return;
-  const docId = `${currentUser.uid}_${dateStr}`;
+  if (!currentUser || !activeStaff || !dateStr) return;
+  const staffDocId = `${activeStaff.staffKey}_${dateStr}`;
   try {
-    const snap = await getDoc(doc(db, "daily_reports", docId));
+    let snap = await getDoc(doc(db, "daily_reports", staffDocId));
+    // Fallback cho dữ liệu cũ lưu theo ${uid}_${date} (chỉ áp dụng khi là tài khoản cá nhân)
+    if (!snap.exists() && !isSharedMode) {
+      const legacyDocId = `${currentUser.uid}_${dateStr}`;
+      if (legacyDocId !== staffDocId) {
+        snap = await getDoc(doc(db, "daily_reports", legacyDocId));
+      }
+    }
     populateForm(snap.exists() ? snap.data() : null, dateStr);
   } catch (err) {
     console.error("Lỗi tải báo cáo ngày:", err);
@@ -118,10 +130,10 @@ async function loadReportForDate(dateStr) {
 }
 
 /**
- * Tải toàn bộ lịch sử báo cáo của nhân sự đang đăng nhập
+ * Tải toàn bộ lịch sử báo cáo của nhân sự đang chọn
  */
 async function fetchUserHistory() {
-  if (!currentUser) return;
+  if (!currentUser || !activeStaff) return;
   const tbody = document.getElementById("user-history-tbody");
   if (tbody) {
     tbody.innerHTML = `<tr><td colspan="7" class="px-4 py-8 text-center text-slate-400">Đang tải lịch sử báo cáo...</td></tr>`;
@@ -130,7 +142,7 @@ async function fetchUserHistory() {
   try {
     const q = query(
       collection(db, "daily_reports"),
-      where("userId", "==", currentUser.uid)
+      where("fullName", "==", activeStaff.fullName)
     );
     const snap = await getDocs(q);
     allUserReports = snap.docs
@@ -252,11 +264,11 @@ function handleCopyNearestContent() {
 }
 
 /**
- * Lưu báo cáo ngày lên Firestore với ID cố định ${uid}_${date} và merge: true
+ * Lưu báo cáo ngày lên Firestore với ID cố định ${staffKey}_${date} và merge: true
  */
 async function handleSaveReport(e) {
   e.preventDefault();
-  if (!currentUser || !currentProfile) return;
+  if (!currentUser || !currentProfile || !activeStaff) return;
 
   const dateStr = document.getElementById("user-report-date").value;
   const campus = document.getElementById("user-campus").value;
@@ -299,11 +311,13 @@ async function handleSaveReport(e) {
   submitBtn.innerHTML = `<span class="inline-block w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></span> Đang lưu...`;
 
   try {
-    const docId = `${currentUser.uid}_${dateStr}`;
+    const staffKey = activeStaff.staffKey || getStaffKey(activeStaff.fullName);
+    const docId = `${staffKey}_${dateStr}`;
     const payload = {
       userId: currentUser.uid,
-      fullName: currentProfile.fullName,
-      sheetName: currentProfile.sheetName || "",
+      staffKey,
+      fullName: activeStaff.fullName,
+      sheetName: activeStaff.sheetName || "",
       date: dateStr,
       dayOfWeek: getDayOfWeekCode(dateStr),
       campus,
@@ -320,7 +334,7 @@ async function handleSaveReport(e) {
     };
 
     await setDoc(doc(db, "daily_reports", docId), payload, { merge: true });
-    showToast(`Đã lưu báo cáo ngày ${formatDateVN(dateStr)} thành công!`, "success");
+    showToast(`Đã lưu báo cáo ngày ${formatDateVN(dateStr)} cho ${activeStaff.fullName}!`, "success");
 
     // Cập nhật trạng thái form & tải lại lịch sử
     populateForm(payload, dateStr);
@@ -357,6 +371,19 @@ function bindUserViewEvents() {
       (opt) => `<option value="${escapeHtml(opt.value)}">${escapeHtml(opt.label)}</option>`
     ).join("");
   }
+
+  // Đổi nhân sự ở dropdown "Thêm việc cho:"
+  const staffSelect = document.getElementById("user-staff-select");
+  staffSelect?.addEventListener("change", async (e) => {
+    const key = e.target.value;
+    const selected = getStaffListCache().find((s) => s.staffKey === key);
+    if (!selected) return;
+    if (typeof onStaffChangedCallback === "function") {
+      await onStaffChangedCallback(selected);
+    } else {
+      await setUserViewActiveStaff(selected);
+    }
+  });
 
   // Đổi ngày báo cáo -> tự động tải dữ liệu nếu đã có
   const dateInput = document.getElementById("user-report-date");
@@ -428,10 +455,11 @@ function bindUserViewEvents() {
   document.getElementById("user-history-tbody")?.addEventListener("click", handleSelectHistoryItem);
   document.getElementById("user-history-mobile-cards")?.addEventListener("click", handleSelectHistoryItem);
 
-  // Mở modal xuất Excel cá nhân
+  // Mở modal xuất Excel cá nhân (theo nhân sự đang chọn)
   document.getElementById("btn-user-export-excel")?.addEventListener("click", () => {
     const fromVal = document.getElementById("user-history-from").value || getFirstDayOfMonthISO();
     const toVal = document.getElementById("user-history-to").value || getTodayLocalISO();
+    const targetStaff = activeStaff || currentProfile;
     window.openExportExcelModal({
       mode: "user",
       defaultFrom: fromVal,
@@ -440,7 +468,10 @@ function bindUserViewEvents() {
         const filtered = allUserReports.filter((r) => r.date >= fromDate && r.date <= toDate);
         await exportDailyReportsToExcel({
           mode: "user",
-          userProfile: currentProfile,
+          userProfile: {
+            fullName: targetStaff.fullName,
+            sheetName: targetStaff.sheetName || targetStaff.fullName
+          },
           fromDate,
           toDate,
           reports: filtered
@@ -451,18 +482,68 @@ function bindUserViewEvents() {
 }
 
 /**
+ * Đồng bộ danh sách nhân sự vào dropdown #user-staff-select
+ */
+export function syncUserViewStaffOptions(selectedStaffKey = "") {
+  const selectEl = document.getElementById("user-staff-select");
+  const readonlyEl = document.getElementById("user-readonly-fullname");
+  if (!selectEl) return;
+
+  if (isSharedMode) {
+    const list = getStaffListCache();
+    selectEl.innerHTML = list
+      .map((s) => `<option value="${escapeHtml(s.staffKey)}">${escapeHtml(s.fullName)}</option>`)
+      .join("");
+    if (selectedStaffKey && list.some((s) => s.staffKey === selectedStaffKey)) {
+      selectEl.value = selectedStaffKey;
+    } else if (activeStaff && list.some((s) => s.staffKey === activeStaff.staffKey)) {
+      selectEl.value = activeStaff.staffKey;
+    }
+    selectEl.classList.remove("hidden");
+    readonlyEl?.classList.add("hidden");
+  } else if (activeStaff) {
+    selectEl.innerHTML = `<option value="${escapeHtml(activeStaff.staffKey)}">${escapeHtml(activeStaff.fullName)}</option>`;
+    selectEl.value = activeStaff.staffKey;
+    selectEl.classList.add("hidden");
+    if (readonlyEl) {
+      readonlyEl.textContent = activeStaff.fullName;
+      readonlyEl.classList.remove("hidden");
+    }
+  }
+}
+
+/**
+ * Chuyển nhân sự đang thao tác và tải lại form + lịch sử của nhân sự đó
+ */
+export async function setUserViewActiveStaff(staff) {
+  if (!staff) return;
+  activeStaff = staff;
+  syncUserViewStaffOptions(staff.staffKey);
+  const dateStr = document.getElementById("user-report-date")?.value || getTodayLocalISO();
+  await Promise.all([loadReportForDate(dateStr), fetchUserHistory()]);
+}
+
+/**
  * Khởi tạo màn hình User sau khi đăng nhập
  */
-export async function initUserView(user, profile) {
+export async function initUserView(user, profile, options = {}) {
   currentUser = user;
   currentProfile = profile;
-  bindUserViewEvents();
+  isSharedMode = Boolean(options.isShared);
+  onStaffChangedCallback = options.onStaffChanged || null;
 
-  // Tự động hiển thị Họ tên của nhân sự đang đăng nhập (chỉ đọc, không cho chọn người khác)
-  const staffNameEl = document.getElementById("user-readonly-fullname");
-  if (staffNameEl) {
-    staffNameEl.textContent = profile.fullName || user.email;
-  }
+  const staffList = getStaffListCache();
+  const fallbackKey = getStaffKey(profile.fullName || user.email);
+  activeStaff =
+    options.activeStaff ||
+    staffList.find((s) => s.staffKey === fallbackKey) || {
+      staffKey: fallbackKey,
+      fullName: profile.fullName || user.email,
+      sheetName: profile.sheetName || profile.fullName || ""
+    };
+
+  bindUserViewEvents();
+  syncUserViewStaffOptions(activeStaff.staffKey);
 
   const today = getTodayLocalISO();
   const monthPrefix = today.slice(0, 7);

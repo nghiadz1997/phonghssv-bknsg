@@ -14,7 +14,7 @@ import {
   setDoc
 } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 import { auth, db, SUPER_ADMIN_EMAIL } from "./firebase-config.js";
-import { STAFF_ACCOUNTS, resolveUserPosition, getRoleForPosition } from "./constants.js";
+import { STAFF_ACCOUNTS, SHARED_ACCOUNT_EMAIL, resolveUserPosition, getRoleForPosition } from "./constants.js";
 
 /**
  * Chuyển đổi mã lỗi Firebase Auth sang thông báo tiếng Việt dễ hiểu
@@ -117,6 +117,20 @@ export async function fetchUserProfile(user) {
     };
     await setDoc(userRef, adminProfile, { merge: true });
     return adminProfile;
+  }
+
+  if (emailLower === SHARED_ACCOUNT_EMAIL.toLowerCase()) {
+    const sharedProfile = {
+      uid: user.uid,
+      email: user.email,
+      fullName: "Phòng HSSV (Dùng chung)",
+      sheetName: "",
+      position: "Nhân Viên",
+      role: "shared",
+      isSharedAccount: true
+    };
+    await setDoc(userRef, sharedProfile, { merge: true });
+    return sharedProfile;
   }
 
   return null;

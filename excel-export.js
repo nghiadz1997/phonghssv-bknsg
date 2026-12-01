@@ -224,7 +224,15 @@ function buildStaffWorksheet(workbook, staffInfo, dateList, reportsByDate) {
  * @param {string} params.toDate - YYYY-MM-DD
  * @param {Array<Object>} params.reports - Danh sách document từ collection daily_reports
  */
-export async function exportDailyReportsToExcel({ mode, userProfile, fromDate, toDate, reports }) {
+export async function exportDailyReportsToExcel({
+  mode = "user",
+  userProfile = null,
+  targetStaff = null,
+  staffList = null,
+  fromDate,
+  toDate,
+  reports = []
+}) {
   if (!window.ExcelJS) {
     throw new Error("Thư viện ExcelJS chưa được tải. Vui lòng kiểm tra kết nối mạng.");
   }
@@ -237,16 +245,31 @@ export async function exportDailyReportsToExcel({ mode, userProfile, fromDate, t
   workbook.creator = "Phòng HSSV - Cao đẳng Bách khoa Nam Sài Gòn";
   workbook.created = new Date();
 
-  if (mode === "admin") {
+  if (mode === "admin" && targetStaff) {
+    // Xuất riêng 1 nhân sự được chọn từ Dashboard
+    const mapByDate = new Map();
+    for (const r of reports) {
+      if (
+        (targetStaff.sheetName && r.sheetName === targetStaff.sheetName) ||
+        (r.fullName && r.fullName.trim() === targetStaff.fullName.trim()) ||
+        (targetStaff.staffKey && r.staffKey === targetStaff.staffKey)
+      ) {
+        mapByDate.set(r.date, r);
+      }
+    }
+    buildStaffWorksheet(workbook, targetStaff, dateList, mapByDate);
+  } else if (mode === "admin") {
     const matchedReportIds = new Set();
+    const activeStaffList = Array.isArray(staffList) && staffList.length ? staffList : STAFF_LIST;
 
-    // Xuất đủ 11 sheet chuẩn theo đúng thứ tự quy định
-    for (const staff of STAFF_LIST) {
+    // Xuất đủ sheet chuẩn theo danh sách nhân sự hiện tại
+    for (const staff of activeStaffList) {
       const mapByDate = new Map();
       for (const r of reports) {
         if (
-          r.sheetName === staff.sheetName ||
-          (r.fullName && r.fullName.trim() === staff.fullName.trim())
+          (staff.sheetName && r.sheetName === staff.sheetName) ||
+          (r.fullName && r.fullName.trim() === staff.fullName.trim()) ||
+          (staff.staffKey && r.staffKey === staff.staffKey)
         ) {
           mapByDate.set(r.date, r);
           matchedReportIds.add(r.id || `${r.userId}_${r.date}`);
