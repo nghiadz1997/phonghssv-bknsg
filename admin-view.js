@@ -575,7 +575,7 @@ const POSITION_BADGE_CLASSES = {
 };
 
 /**
- * Cập nhật dropdown lọc Nhân sự (gồm tất cả Nhân Viên & Chuyên Viên từ Firestore + mặc định)
+ * Cập nhật dropdown lọc Nhân sự (ẩn nhãn chức vụ Chuyên Viên / Nhân Viên)
  */
 function refreshStaffFilterDropdown() {
   const staffEl = document.getElementById("admin-filter-staff");
@@ -584,29 +584,22 @@ function refreshStaffFilterDropdown() {
   const prev = staffEl.value || "ALL";
   const staffMap = new Map();
 
-  STAFF_LIST.forEach((s) => {
-    staffMap.set(s.fullName.trim(), {
-      fullName: s.fullName,
-      position: s.position || "Nhân Viên"
-    });
+  getStaffListCache().forEach((s) => {
+    if (s.fullName) {
+      staffMap.set(s.fullName.trim(), { fullName: s.fullName });
+    }
   });
 
   cachedUsers.forEach((u) => {
     if (!isLeaderProfile(u) && u.fullName) {
-      staffMap.set(u.fullName.trim(), {
-        fullName: u.fullName,
-        position: resolveUserPosition(u)
-      });
+      staffMap.set(u.fullName.trim(), { fullName: u.fullName });
     }
   });
 
   staffEl.innerHTML =
-    `<option value="ALL">Tất cả Nhân Viên &amp; Chuyên Viên</option>` +
+    `<option value="ALL">Tất cả ${staffMap.size} nhân sự</option>` +
     Array.from(staffMap.values())
-      .map(
-        (s) =>
-          `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)} (${escapeHtml(s.position)})</option>`
-      )
+      .map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`)
       .join("");
 
   if (Array.from(staffEl.options).some((opt) => opt.value === prev)) {
