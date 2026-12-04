@@ -4,7 +4,12 @@
 
 import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
 import { getAuth } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-auth.js";
-import { initializeFirestore } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
+import {
+  initializeFirestore,
+  getFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager
+} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
 
 // Thay thế thông tin project Firebase của bạn tại đây nếu cần
 export const firebaseConfig = {
@@ -23,6 +28,16 @@ export const SUPER_ADMIN_EMAIL = "admin@nsg.edu.vn";
 // Khởi tạo Firebase App chính
 export const app = initializeApp(firebaseConfig);
 export const auth = getAuth(app);
-export const db = initializeFirestore(app, {
-  experimentalAutoDetectLongPolling: true
-});
+
+// Dùng WebChannel trực tiếp + IndexedDB persistent cache đa tab để đăng nhập và tải dữ liệu cực nhanh
+let firestoreInstance;
+try {
+  firestoreInstance = initializeFirestore(app, {
+    localCache: persistentLocalCache({
+      tabManager: persistentMultipleTabManager()
+    })
+  });
+} catch {
+  firestoreInstance = getFirestore(app);
+}
+export const db = firestoreInstance;

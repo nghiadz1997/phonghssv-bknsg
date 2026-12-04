@@ -16,6 +16,38 @@ import {
 import { auth, db, SUPER_ADMIN_EMAIL } from "./firebase-config.js";
 import { STAFF_ACCOUNTS, SHARED_ACCOUNT_EMAIL, resolveUserPosition, getRoleForPosition } from "./constants.js";
 
+const PROFILE_CACHE_PREFIX = "hssv_profile_v1_";
+
+function readCachedProfile(uid) {
+  try {
+    const raw = localStorage.getItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedProfile(uid, profile) {
+  try {
+    if (profile) {
+      localStorage.setItem(`${PROFILE_CACHE_PREFIX}${uid}`, JSON.stringify(profile));
+    } else {
+      localStorage.removeItem(`${PROFILE_CACHE_PREFIX}${uid}`);
+    }
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn localStorage
+  }
+}
+
+function normalizeProfile(data) {
+  const position = resolveUserPosition(data);
+  return {
+    ...data,
+    position,
+    role: data.role || getRoleForPosition(position)
+  };
+}
+
 /**
  * Chuyển đổi mã lỗi Firebase Auth sang thông báo tiếng Việt dễ hiểu
  */
@@ -29,7 +61,7 @@ export function mapAuthError(error) {
     case "auth/invalid-credential":
       return "Email hoặc mật khẩu không chính xác.";
     case "auth/too-many-requests":
-      return "Bạn đã thử quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.";
+      return "Thiết bị/mạng đang thử đăng nhập quá nhiều lần. Vui lòng đợi ít phút rồi thử lại.";
     case "auth/weak-password":
       return "Mật khẩu mới quá yếu (tối thiểu 6 ký tự).";
     case "auth/requires-recent-login":
@@ -53,6 +85,8 @@ export async function loginWithEmail(email, password) {
  * Đăng xuất tài khoản hiện tại
  */
 export async function logoutUser() {
+  const uid = auth.currentUser?.uid;
+  if (uid) writeCachedProfile(uid, null);
   await signOut(auth);
 }
 
@@ -72,28 +106,14 @@ export async function changeCurrentUserPassword(currentPassword, newPassword) {
 }
 
 /**
- * Đọc document users/{user.uid} từ Firestore.
- * Chỉ tự động khởi tạo hồ sơ nếu là Super Admin (admin@nsg.edu.vn hoặc admin.hssv@namsaigon.edu.vn).
- * Các tài khoản khác phải do Admin cấp trong collection users/{uid} (tránh tự khôi phục tài khoản đã bị Admin xóa).
+ * Trả về hồ sơ tức thì cho các tài khoản hệ thống (Super Admin, Lãnh đạo mặc định, Tài khoản Dùng chung)
+ * Đồng thời đồng bộ nền lên Firestore users/{uid} mà không chặn tiến trình đăng nhập.
  */
-export async function fetchUserProfile(user) {
-  const userRef = doc(db, "users", user.uid);
-  const snap = await getDoc(userRef);
-
-  if (snap.exists()) {
-    const data = snap.data();
-    const position = resolveUserPosition(data);
-    return {
-      ...data,
-      position,
-      role: data.role || getRoleForPosition(position)
-    };
-  }
-
+function buildInstantSystemProfile(user) {
   const emailLower = (user.email || "").trim().toLowerCase();
 
   if (emailLower === SUPER_ADMIN_EMAIL.toLowerCase()) {
-    const superAdminProfile = {
+    return {
       uid: user.uid,
       email: user.email,
       fullName: "Quản trị viên (Super Admin)",
@@ -101,13 +121,11 @@ export async function fetchUserProfile(user) {
       position: "Trưởng Phòng",
       role: "admin"
     };
-    await setDoc(userRef, superAdminProfile, { merge: true });
-    return superAdminProfile;
   }
 
   if (emailLower === "admin.hssv@namsaigon.edu.vn") {
     const matchedAdmin = STAFF_ACCOUNTS.find((acc) => acc.email.toLowerCase() === emailLower);
-    const adminProfile = {
+    return {
       uid: user.uid,
       email: user.email,
       fullName: matchedAdmin ? matchedAdmin.fullName : "Lãnh đạo Phòng HSSV",
@@ -115,12 +133,10 @@ export async function fetchUserProfile(user) {
       position: "Trưởng Phòng",
       role: "admin"
     };
-    await setDoc(userRef, adminProfile, { merge: true });
-    return adminProfile;
   }
 
   if (emailLower === SHARED_ACCOUNT_EMAIL.toLowerCase()) {
-    const sharedProfile = {
+    return {
       uid: user.uid,
       email: user.email,
       fullName: "Phòng HSSV (Dùng chung)",
@@ -129,8 +145,52 @@ export async function fetchUserProfile(user) {
       role: "shared",
       isSharedAccount: true
     };
-    await setDoc(userRef, sharedProfile, { merge: true });
-    return sharedProfile;
+  }
+
+  return null;
+}
+
+/**
+ * Đọc document users/{user.uid} tối ưu tốc độ:
+ * - Tài khoản dùng chung & Admin mặc định trả về ngay tức thì (không chặn chờ mạng, hỗ trợ đăng nhập nhiều máy cùng lúc).
+ * - Tài khoản cá nhân ưu tiên đọc cache cục bộ trước, đồng bộ Firestore nền để phản hồi nhanh.
+ */
+export async function fetchUserProfile(user) {
+  const userRef = doc(db, "users", user.uid);
+  const systemProfile = buildInstantSystemProfile(user);
+
+  if (systemProfile) {
+    writeCachedProfile(user.uid, systemProfile);
+    // Đồng bộ nền (fire-and-forget) để không làm chậm hay lỗi phiên đăng nhập nhiều máy
+    getDoc(userRef)
+      .then((snap) => {
+        if (!snap.exists()) {
+          return setDoc(userRef, systemProfile, { merge: true });
+        }
+        return null;
+      })
+      .catch((err) => console.warn("Đồng bộ nền hồ sơ hệ thống:", err?.code || err?.message));
+    return systemProfile;
+  }
+
+  const cached = readCachedProfile(user.uid);
+  if (cached) {
+    // Làm mới hồ sơ nền để cập nhật thay đổi chức vụ mới nhất
+    getDoc(userRef)
+      .then((snap) => {
+        if (snap.exists()) {
+          writeCachedProfile(user.uid, normalizeProfile(snap.data()));
+        }
+      })
+      .catch(() => {});
+    return normalizeProfile(cached);
+  }
+
+  const snap = await getDoc(userRef);
+  if (snap.exists()) {
+    const normalized = normalizeProfile(snap.data());
+    writeCachedProfile(user.uid, normalized);
+    return normalized;
   }
 
   return null;

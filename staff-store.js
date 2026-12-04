@@ -12,14 +12,38 @@ import { db } from "./firebase-config.js";
 import { STAFF_LIST, getStaffKey } from "./constants.js";
 
 const ACTIVE_STAFF_STORAGE_KEY = "hssv_active_staff_key";
+const STAFF_LIST_CACHE_KEY = "hssv_staff_list_v1";
 
-let cachedStaffList = STAFF_LIST.map((s) => ({
-  staffKey: getStaffKey(s.fullName),
-  fullName: s.fullName,
-  sheetName: s.sheetName || s.fullName,
-  position: s.position || "Nhân Viên",
-  isDefault: true
-}));
+function buildDefaultStaffList() {
+  return STAFF_LIST.map((s) => ({
+    staffKey: getStaffKey(s.fullName),
+    fullName: s.fullName,
+    sheetName: s.sheetName || s.fullName,
+    position: s.position || "Nhân Viên",
+    isDefault: true
+  }));
+}
+
+function readCachedStaffList() {
+  try {
+    const raw = localStorage.getItem(STAFF_LIST_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedStaffList(list) {
+  try {
+    localStorage.setItem(STAFF_LIST_CACHE_KEY, JSON.stringify(list));
+  } catch {
+    // Bỏ qua nếu trình duyệt chặn localStorage
+  }
+}
+
+let cachedStaffList = readCachedStaffList() || buildDefaultStaffList();
 
 /**
  * Trả về danh sách nhân sự đã cache hiện tại
@@ -72,9 +96,12 @@ export async function loadStaffMembers() {
 
     extras.sort((a, b) => a.fullName.localeCompare(b.fullName, "vi"));
     cachedStaffList = [...mapByKey.values(), ...extras];
+    writeCachedStaffList(cachedStaffList);
   } catch (err) {
     console.warn("Không thể tải collection staff_members, dùng danh sách mặc định:", err);
-    cachedStaffList = [...mapByKey.values()];
+    if (!cachedStaffList.length) {
+      cachedStaffList = [...mapByKey.values()];
+    }
   }
 
   return cachedStaffList;
@@ -118,6 +145,7 @@ export async function addStaffMember(fullName, position = "Nhân Viên") {
   );
 
   cachedStaffList = [...cachedStaffList, member];
+  writeCachedStaffList(cachedStaffList);
   return { member, existed: false };
 }
 
@@ -127,6 +155,7 @@ export async function addStaffMember(fullName, position = "Nhân Viên") {
 export async function removeCustomStaffMember(staffKey) {
   await deleteDoc(doc(db, "staff_members", staffKey));
   cachedStaffList = cachedStaffList.filter((s) => s.staffKey !== staffKey || s.isDefault);
+  writeCachedStaffList(cachedStaffList);
   return cachedStaffList;
 }
 

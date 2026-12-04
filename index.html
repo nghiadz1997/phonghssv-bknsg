@@ -6,6 +6,9 @@
   <meta name="theme-color" content="#004B8D" />
   <title>Hệ thống Báo cáo Công việc Hàng ngày - Phòng HSSV | CĐ Bách khoa Nam Sài Gòn</title>
   <link rel="icon" type="image/png" href="./assets/logo-nsg.png" />
+  <link rel="preconnect" href="https://www.gstatic.com" crossorigin />
+  <link rel="preconnect" href="https://identitytoolkit.googleapis.com" crossorigin />
+  <link rel="preconnect" href="https://firestore.googleapis.com" crossorigin />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
@@ -33,9 +36,8 @@
     };
   </script>
 
-  <!-- Chart.js v4 & ExcelJS v4 -->
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
-  <script src="https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js"></script>
+  <!-- Chart.js v4 (defer để không chặn render trang đăng nhập; ExcelJS tải động khi xuất file) -->
+  <script defer src="https://cdn.jsdelivr.net/npm/chart.js@4.4.4/dist/chart.umd.min.js"></script>
 
   <style>
     body {
@@ -1153,6 +1155,6 @@
   </div>
 
   <!-- Entry point ES Module -->
-  <script type="module" src="./app.js?v=20261201"></script>
+  <script type="module" src="./app.js?v=20261204"></script>
 </body>
 </html>

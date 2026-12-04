@@ -224,6 +224,30 @@ function buildStaffWorksheet(workbook, staffInfo, dateList, reportsByDate) {
  * @param {string} params.toDate - YYYY-MM-DD
  * @param {Array<Object>} params.reports - Danh sách document từ collection daily_reports
  */
+const EXCELJS_CDN_URL = "https://cdn.jsdelivr.net/npm/exceljs@4.4.0/dist/exceljs.min.js";
+let excelJsLoadPromise = null;
+
+function ensureExcelJsLoaded() {
+  if (window.ExcelJS) return Promise.resolve(window.ExcelJS);
+  if (excelJsLoadPromise) return excelJsLoadPromise;
+
+  excelJsLoadPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = EXCELJS_CDN_URL;
+    script.async = true;
+    script.onload = () => {
+      if (window.ExcelJS) resolve(window.ExcelJS);
+      else reject(new Error("Thư viện ExcelJS chưa sẵn sàng sau khi tải."));
+    };
+    script.onerror = () => {
+      excelJsLoadPromise = null;
+      reject(new Error("Không thể tải thư viện ExcelJS. Vui lòng kiểm tra kết nối mạng."));
+    };
+    document.head.appendChild(script);
+  });
+  return excelJsLoadPromise;
+}
+
 export async function exportDailyReportsToExcel({
   mode = "user",
   userProfile = null,
@@ -233,9 +257,7 @@ export async function exportDailyReportsToExcel({
   toDate,
   reports = []
 }) {
-  if (!window.ExcelJS) {
-    throw new Error("Thư viện ExcelJS chưa được tải. Vui lòng kiểm tra kết nối mạng.");
-  }
+  await ensureExcelJsLoaded();
   const dateList = getDateRangeArray(fromDate, toDate);
   if (dateList.length === 0) {
     throw new Error("Khoảng thời gian xuất Excel không hợp lệ (Từ ngày phải <= Đến ngày).");

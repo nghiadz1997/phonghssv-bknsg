@@ -7,9 +7,9 @@ import {
   changeCurrentUserPassword,
   fetchUserProfile,
   mapAuthError
-} from "./auth.js?v=20261201";
-import { initUserView, setUserViewActiveStaff, syncUserViewStaffOptions } from "./user-view.js?v=20261201";
-import { initAdminView, refreshAdminStaffDirectory } from "./admin-view.js?v=20261201";
+} from "./auth.js";
+import { initUserView, setUserViewActiveStaff, syncUserViewStaffOptions } from "./user-view.js";
+import { initAdminView, refreshAdminStaffDirectory } from "./admin-view.js";
 import { SUPER_ADMIN_EMAIL } from "./firebase-config.js";
 import {
   showToast,
@@ -21,7 +21,7 @@ import {
   getTodayLocalISO,
   getFirstDayOfMonthISO,
   addDaysISO
-} from "./constants.js?v=20261201";
+} from "./constants.js";
 import {
   loadStaffMembers,
   getStaffListCache,
@@ -29,7 +29,7 @@ import {
   removeCustomStaffMember,
   getSavedActiveStaffKey,
   saveActiveStaffKey
-} from "./staff-store.js?v=20261201";
+} from "./staff-store.js";
 
 let activeExportCallback = null;
 let currentAuthUser = null;
@@ -593,8 +593,8 @@ subscribeAuthState(async (user) => {
       }
     }
 
-    // Tải danh sách nhân sự (11 mặc định + staff_members trên Firestore)
-    const staffList = await loadStaffMembers();
+    // Dùng cache danh sách nhân sự hiện có để mở giao diện tức thì, đồng thời tải mới nền từ Firestore
+    const staffList = getStaffListCache();
     const canSwitchStaff = isShared || isLeader;
 
     const headerSwitchBtn = document.getElementById("btn-header-switch-staff");
@@ -630,14 +630,32 @@ subscribeAuthState(async (user) => {
 
     showScreen("app-shell");
 
+    // Đồng bộ danh sách nhân sự nền (không chặn màn hình đăng nhập)
+    loadStaffMembers()
+      .then((freshList) => {
+        if (canSwitchStaff) {
+          const savedKey = getSavedActiveStaffKey();
+          const freshMatch = freshList.find((s) => s.staffKey === savedKey);
+          if (freshMatch && (!activeStaffMember || activeStaffMember.staffKey !== freshMatch.staffKey)) {
+            activeStaffMember = freshMatch;
+            updateStaffIndicators(freshMatch);
+          }
+          syncUserViewStaffOptions(activeStaffMember?.staffKey || "");
+          renderStaffPickerGrid(document.getElementById("staff-picker-search")?.value || "");
+        }
+        refreshAdminStaffDirectory();
+      })
+      .catch(() => {});
+
     if (isLeader) {
       await switchWorkspaceTab("dashboard");
     } else {
-      await switchWorkspaceTab("work");
+      const workPromise = switchWorkspaceTab("work");
       // Nếu là tài khoản dùng chung và chưa từng chọn tên trên trình duyệt này, mở bảng chọn tên ngay
       if (isShared && !getSavedActiveStaffKey()) {
         openStaffPickerModal();
       }
+      await workPromise;
     }
   } catch (err) {
     console.error("Lỗi xác thực hồ sơ:", err);

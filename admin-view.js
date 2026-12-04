@@ -22,6 +22,7 @@ import {
   STAFF_ACCOUNTS,
   STAFF_LIST,
   DEFAULT_ACCOUNT_PASSWORD,
+  SHARED_ACCOUNT_EMAIL,
   CAMPUS_OPTIONS,
   CAMPUS_VALUES,
   getTodayLocalISO,
@@ -773,6 +774,30 @@ async function handleProvision12Accounts() {
         }
       }
       await refreshAccountsStatusTable(statusMap);
+    }
+
+    // Đảm bảo tài khoản dùng chung phonghssv@namsaigon.edu.vn cũng được cấp nếu chưa tồn tại
+    try {
+      const sharedCred = await createUserWithEmailAndPassword(
+        secondaryAuth,
+        SHARED_ACCOUNT_EMAIL,
+        DEFAULT_ACCOUNT_PASSWORD
+      );
+      await setDoc(doc(db, "users", sharedCred.user.uid), {
+        uid: sharedCred.user.uid,
+        email: SHARED_ACCOUNT_EMAIL,
+        fullName: "Phòng HSSV (Dùng chung)",
+        sheetName: "",
+        position: "Nhân Viên",
+        role: "shared",
+        isSharedAccount: true
+      });
+      await signOut(secondaryAuth);
+      createdCount += 1;
+    } catch (sharedErr) {
+      if (sharedErr?.code !== "auth/email-already-in-use") {
+        console.warn("Không thể tự cấp TK dùng chung:", sharedErr?.code || sharedErr?.message);
+      }
     }
 
     const summary = `Hoàn tất: Tạo mới ${createdCount}, Đã tồn tại ${skippedCount}${errorCount ? `, Lỗi ${errorCount}` : ""}.`;
