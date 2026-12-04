@@ -302,6 +302,10 @@ function setupModalsAndAuthEvents() {
   const pwdErr = document.getElementById("change-password-error");
 
   document.getElementById("btn-open-change-password")?.addEventListener("click", () => {
+    if (!currentIsLeader) {
+      showToast("Chỉ tài khoản Quản trị (Admin) mới được phép đổi mật khẩu.", "warning");
+      return;
+    }
     pwdErr.classList.add("hidden");
     pwdForm.reset();
     pwdModal.classList.remove("hidden");
@@ -313,6 +317,11 @@ function setupModalsAndAuthEvents() {
 
   pwdForm?.addEventListener("submit", async (e) => {
     e.preventDefault();
+    if (!currentIsLeader) {
+      pwdModal.classList.add("hidden");
+      showToast("Chỉ tài khoản Quản trị (Admin) mới được phép đổi mật khẩu.", "warning");
+      return;
+    }
     pwdErr.classList.add("hidden");
 
     const currentPwd = document.getElementById("cp-current-password").value;
@@ -529,6 +538,12 @@ subscribeAuthState(async (user) => {
     adminViewInitializedForSession = false;
     userViewInitializedForSession = false;
     closeStaffPickerModal();
+    document.getElementById("change-password-modal")?.classList.add("hidden");
+    const changePwdBtn = document.getElementById("btn-open-change-password");
+    if (changePwdBtn) {
+      changePwdBtn.classList.add("hidden");
+      changePwdBtn.style.display = "none";
+    }
     showScreen("login-screen");
     return;
   }
@@ -590,6 +605,18 @@ subscribeAuthState(async (user) => {
       if (mobileRoleEl) {
         mobileRoleEl.className = "hidden";
         mobileRoleEl.style.display = "none";
+      }
+    }
+
+    // Chỉ cho phép tài khoản Quản trị (Admin) thấy và sử dụng nút Đổi mật khẩu
+    const changePwdBtn = document.getElementById("btn-open-change-password");
+    if (changePwdBtn) {
+      if (isLeader) {
+        changePwdBtn.classList.remove("hidden");
+        changePwdBtn.style.display = "";
+      } else {
+        changePwdBtn.classList.add("hidden");
+        changePwdBtn.style.display = "none";
       }
     }
 
