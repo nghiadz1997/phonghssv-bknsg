@@ -576,34 +576,20 @@ const POSITION_BADGE_CLASSES = {
 };
 
 /**
- * Cập nhật dropdown lọc Nhân sự (ẩn nhãn chức vụ Chuyên Viên / Nhân Viên)
+ * Cập nhật dropdown lọc Nhân sự (hiển thị đúng 11 nhân sự Phòng HSSV)
  */
 function refreshStaffFilterDropdown() {
   const staffEl = document.getElementById("admin-filter-staff");
   if (!staffEl) return;
 
   const prev = staffEl.value || "ALL";
-  const staffMap = new Map();
-
-  getStaffListCache().forEach((s) => {
-    if (s.fullName) {
-      staffMap.set(s.fullName.trim(), { fullName: s.fullName });
-    }
-  });
-
-  cachedUsers.forEach((u) => {
-    if (!isLeaderProfile(u) && u.fullName) {
-      staffMap.set(u.fullName.trim(), { fullName: u.fullName });
-    }
-  });
+  const list = getStaffListCache();
 
   staffEl.innerHTML =
-    `<option value="ALL">Tất cả ${staffMap.size} nhân sự</option>` +
-    Array.from(staffMap.values())
-      .map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`)
-      .join("");
+    `<option value="ALL">Tất cả ${list.length} nhân sự</option>` +
+    list.map((s) => `<option value="${escapeHtml(s.fullName)}">${escapeHtml(s.fullName)}</option>`).join("");
 
-  if (Array.from(staffEl.options).some((opt) => opt.value === prev)) {
+  if (prev === "ALL" || list.some((s) => s.fullName === prev)) {
     staffEl.value = prev;
   }
 }
@@ -948,33 +934,21 @@ async function openAdminReportModal(existingReport = null) {
   const userSelect = document.getElementById("admin-rep-user");
   const campusSelect = document.getElementById("admin-rep-campus");
 
-  // Hợp nhất danh sách Nhân Viên / Chuyên Viên từ Firestore users + đầy đủ 11 nhân sự mặc định
+  // Chỉ hiển thị đúng 11 nhân sự Phòng HSSV (ưu tiên khớp UID nếu đã có trong users)
   const optionsMap = new Map();
-  const seenNames = new Set();
-
-  cachedUsers
-    .filter((u) => u.role !== "shared" && !u.isSharedAccount && (!isLeaderProfile(u) || Boolean(u.sheetName)))
-    .forEach((u) => {
-      const uid = u.uid || u.id;
-      const name = u.fullName || u.email || uid;
-      seenNames.add(name.trim());
-      optionsMap.set(uid, {
-        userId: uid,
-        fullName: name,
-        sheetName: u.sheetName || ""
-      });
-    });
+  const userByName = new Map();
+  cachedUsers.forEach((u) => {
+    if (u.fullName) userByName.set(u.fullName.trim().toLowerCase(), u);
+  });
 
   getStaffListCache().forEach((s) => {
-    if (!seenNames.has(s.fullName.trim())) {
-      const fallbackId = s.staffKey || getStaffKey(s.fullName);
-      seenNames.add(s.fullName.trim());
-      optionsMap.set(fallbackId, {
-        userId: fallbackId,
-        fullName: s.fullName,
-        sheetName: s.sheetName || s.fullName
-      });
-    }
+    const matchedUser = userByName.get(s.fullName.trim().toLowerCase());
+    const uid = matchedUser?.uid || matchedUser?.id || s.staffKey || getStaffKey(s.fullName);
+    optionsMap.set(uid, {
+      userId: uid,
+      fullName: s.fullName,
+      sheetName: s.sheetName || s.fullName
+    });
   });
 
   if (existingReport && existingReport.userId && !optionsMap.has(existingReport.userId)) {

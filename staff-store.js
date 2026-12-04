@@ -1,14 +1,5 @@
-// Quản lý danh sách nhân sự dùng chung (kết hợp STAFF_LIST mặc định + collection staff_members trên Firestore)
+// Quản lý danh sách cố định 11 nhân sự Phòng HSSV
 
-import {
-  collection,
-  doc,
-  getDocs,
-  setDoc,
-  deleteDoc,
-  serverTimestamp
-} from "https://www.gstatic.com/firebasejs/10.14.1/firebase-firestore.js";
-import { db } from "./firebase-config.js";
 import { STAFF_LIST, getStaffKey } from "./constants.js";
 
 const ACTIVE_STAFF_STORAGE_KEY = "hssv_active_staff_key";
@@ -24,138 +15,34 @@ function buildDefaultStaffList() {
   }));
 }
 
-function readCachedStaffList() {
-  try {
-    const raw = localStorage.getItem(STAFF_LIST_CACHE_KEY);
-    if (!raw) return null;
-    const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : null;
-  } catch {
-    return null;
-  }
+// Xóa cache cũ nếu từng lưu thêm nhân sự ngoài danh sách 11 người
+try {
+  localStorage.removeItem(STAFF_LIST_CACHE_KEY);
+} catch {
+  // Bỏ qua
 }
 
-function writeCachedStaffList(list) {
-  try {
-    localStorage.setItem(STAFF_LIST_CACHE_KEY, JSON.stringify(list));
-  } catch {
-    // Bỏ qua nếu trình duyệt chặn localStorage
-  }
-}
-
-let cachedStaffList = readCachedStaffList() || buildDefaultStaffList();
+const cachedStaffList = buildDefaultStaffList();
 
 /**
- * Trả về danh sách nhân sự đã cache hiện tại
+ * Trả về đúng danh sách 11 nhân sự chuẩn Phòng HSSV
  */
 export function getStaffListCache() {
   return cachedStaffList;
 }
 
 /**
- * Tải danh sách nhân sự từ Firestore `staff_members` và gộp với `STAFF_LIST` mặc định
+ * Trả về đúng danh sách 11 nhân sự chuẩn (không gộp tài khoản dùng chung hay nhân sự ngoài danh sách)
  */
 export async function loadStaffMembers() {
-  const mapByKey = new Map();
-
-  STAFF_LIST.forEach((s) => {
-    const key = getStaffKey(s.fullName);
-    mapByKey.set(key, {
-      staffKey: key,
-      fullName: s.fullName,
-      sheetName: s.sheetName || s.fullName,
-      position: s.position || "Nhân Viên",
-      isDefault: true
-    });
-  });
-
-  try {
-    const snap = await getDocs(collection(db, "staff_members"));
-    const extras = [];
-    snap.forEach((d) => {
-      const data = d.data() || {};
-      const fullName = (data.fullName || "").trim();
-      if (!fullName) return;
-      const key = data.staffKey || getStaffKey(fullName);
-      if (mapByKey.has(key)) {
-        const existing = mapByKey.get(key);
-        mapByKey.set(key, {
-          ...existing,
-          position: data.position || existing.position
-        });
-      } else {
-        extras.push({
-          staffKey: key,
-          fullName,
-          sheetName: data.sheetName || fullName,
-          position: data.position || "Nhân Viên",
-          isDefault: false
-        });
-      }
-    });
-
-    extras.sort((a, b) => a.fullName.localeCompare(b.fullName, "vi"));
-    cachedStaffList = [...mapByKey.values(), ...extras];
-    writeCachedStaffList(cachedStaffList);
-  } catch (err) {
-    console.warn("Không thể tải collection staff_members, dùng danh sách mặc định:", err);
-    if (!cachedStaffList.length) {
-      cachedStaffList = [...mapByKey.values()];
-    }
-  }
-
   return cachedStaffList;
 }
 
-/**
- * Thêm nhân sự mới vào collection `staff_members`
- */
-export async function addStaffMember(fullName, position = "Nhân Viên") {
-  const cleanName = String(fullName || "").trim();
-  if (!cleanName) {
-    throw new Error("Vui lòng nhập họ tên nhân sự.");
-  }
-
-  const staffKey = getStaffKey(cleanName);
-  const existing = cachedStaffList.find(
-    (s) => s.staffKey === staffKey || s.fullName.trim().toLowerCase() === cleanName.toLowerCase()
-  );
-  if (existing) {
-    return { member: existing, existed: true };
-  }
-
-  const member = {
-    staffKey,
-    fullName: cleanName,
-    sheetName: cleanName.slice(0, 31),
-    position: position || "Nhân Viên",
-    isDefault: false
-  };
-
-  await setDoc(
-    doc(db, "staff_members", staffKey),
-    {
-      staffKey,
-      fullName: member.fullName,
-      sheetName: member.sheetName,
-      position: member.position,
-      createdAt: serverTimestamp()
-    },
-    { merge: true }
-  );
-
-  cachedStaffList = [...cachedStaffList, member];
-  writeCachedStaffList(cachedStaffList);
-  return { member, existed: false };
+export async function addStaffMember() {
+  throw new Error("Danh sách nhân sự được cố định gồm 11 Thầy/Cô Phòng HSSV.");
 }
 
-/**
- * Xóa nhân sự tùy chỉnh khỏi collection `staff_members`
- */
-export async function removeCustomStaffMember(staffKey) {
-  await deleteDoc(doc(db, "staff_members", staffKey));
-  cachedStaffList = cachedStaffList.filter((s) => s.staffKey !== staffKey || s.isDefault);
-  writeCachedStaffList(cachedStaffList);
+export async function removeCustomStaffMember() {
   return cachedStaffList;
 }
 
